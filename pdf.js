@@ -1,6 +1,6 @@
 "use strict";
 const PDF=(()=>{
- const W=595.28,H=841.89,M=35,R=W-M,B=H-46;
+ const W=595.28,H=841.89,M=30,R=W-M,B=H-46;
  const navy=[.063,.165,.263],ink=[.09,.18,.25],gray=[.34,.42,.5],border=[.83,.87,.91],light=[.94,.96,.98],white=[1,1,1];
  const colors={red:[.75,.13,.13],orange:[.65,.34,.02],green:[.05,.43,.25]};
  const colorNames={red:"Rouge",orange:"Orange",green:"Vert"};
@@ -24,62 +24,166 @@ const PDF=(()=>{
  }
  function buildReport(r,checks,ratings){
   const pages=[];let commands=[],y=M;
+  const inner=R-M, annex=[];
   function text(t,x,top,size=10,bold=false,c=ink){commands.push("BT /"+(bold?"F2":"F1")+" "+fmt(size)+" Tf "+rgb(c)+" rg 1 0 0 1 "+fmt(x)+" "+fmt(H-top-size)+" Tm <"+hex(t)+"> Tj ET");}
   function rect(x,top,w,h,fill,stroke){commands.push("q "+(fill?rgb(fill)+" rg ":"")+(stroke?rgb(stroke)+" RG .5 w ":"")+[x,H-top-h,w,h].map(fmt).join(" ")+" re "+(fill&&stroke?"B":fill?"f":"S")+" Q");}
-  function line(x1,t1,x2,t2,c=border,w=.5){commands.push("q "+rgb(c)+" RG "+fmt(w)+" w "+[x1,H-t1].map(fmt).join(" ")+" m "+[x2,H-t2].map(fmt).join(" ")+" l S Q");}
-  function page(){if(commands.length)pages.push(commands);commands=[];y=M;rect(M,y,R-M,36,navy);text("RGIS  |  RAPPORT DE TUTORAT",M+10,y+9,15,true,white);y+=46;}
-  function ensure(h){if(y+h>B)page();}
-  function heading(s){ensure(32);text(s,M,y,15,true,navy);y+=24;}
-  function paragraph(label,v){const lines=wrap(label+" : "+(v||"—"),R-M,10);for(const l of lines){ensure(15);text(l,M,y,10);y+=14;}y+=2;}
-  function header(labels,cols){rect(M,y,R-M,21,navy);let x=M;labels.forEach((v,i)=>{text(v,x+6,y+4,10,true,white);x+=cols[i];});y+=21;}
-  // Draw one table row in chunks; repeat heading and table headers after page breaks.
-  function row(values,cols,repeat,styles={}){
-   const size=10,leading=14;
-   let lists=values.map((v,i)=>wrap(v,cols[i]-12,size));
-   let count=Math.max(...lists.map(a=>a.length)),offset=0;
-   while(offset<count){
-    let room=Math.floor((B-y-10)/leading);
-    if(room<1){page();repeat();room=Math.floor((B-y-10)/leading);}
-    const n=Math.min(room,count-offset),h=n*leading+10;let x=M;
-    cols.forEach((w,i)=>{const fill=styles.fill&&i===1&&offset===0?styles.fill:white;rect(x,y,w,h,fill,border);lists[i].slice(offset,offset+n).forEach((l,j)=>text(l,x+6,y+5+j*leading,size,styles.bold&&i===1,i===1&&styles.fill&&offset===0?white:ink));x+=w;});
-    y+=h;offset+=n;if(offset<count){page();repeat();}
+  function block(lines,x,top,size,leading,bold=false,c=ink){lines.forEach((l,j)=>text(l,x,top+j*leading,size,bold,c));}
+  function begin(title){
+   if(commands.length)pages.push(commands);
+   commands=[];y=M;
+   rect(M,y,inner,32,navy);
+   text("RGIS  |  RAPPORT DE TUTORAT",M+10,y+8,14,true,white);
+   y+=41;text(title,M,y,16,true,navy);y+=25;
+   // Compact two-column information grid. No name or field is silently cropped.
+   const half=(inner-14)/2;
+   const date=r.date?String(r.date).split("-").reverse().join("/"):"—";
+   const fields=[["Tuteur : "+(r.tutor||"—"),"Superviseur : "+(r.supervisor||"—")],["Date : "+date,"N° inventaire : "+(r.number||"—")],["Enseigne : "+(r.store||"—"),"Ville : "+(r.city||"—")]];
+   for(const pair of fields){const a=pair.map(v=>wrap(v,half-4,9));block(a[0],M,y,9,11);block(a[1],M+half+14,y,9,11);y+=Math.max(a[0].length,a[1].length)*11+2;}
+   y+=7;
+  }
+  function header(labels,cols){
+   rect(M,y,inner,19,navy);let x=M;
+   labels.forEach((v,i)=>{text(v,x+6,y+4,9.5,true,white);x+=cols[i];});y+=19;
+  }
+  function section(name,right=""){
+   rect(M,y,inner,17,light,border);
+   text(name,M+6,y+3,10,true,navy);
+   if(right)text(right,R-10-width(right,10),y+3,10,true,navy);
+   y+=17;
+  }
+  function row(lists,cols,size,leading,pad,minHeight,fill=null,alternate=false){
+   const h=Math.max(minHeight,Math.max(...lists.map(a=>a.length))*leading+pad*2);
+   let x=M;
+   cols.forEach((w,i)=>{
+    const status=fill&&i===1;
+    rect(x,y,w,h,status?fill:alternate?[.98,.985,.99]:white,border);
+    block(lists[i],x+6,y+pad,size,leading,i===1,status?white:ink);
+    x+=w;
+   });y+=h;
+  }
+
+  // PAGE 1 : all 23 checks, grouped in the four original phases.
+  begin("01  Checklist opérationnelle");
+  const count={red:0,orange:0,green:0};
+  checks.forEach((g,i)=>g.items.forEach((_,j)=>{const s=r.checks[i+"-"+j]?.status;if(Object.hasOwn(count,s))count[s]++;}));
+  let badgeX=M;
+  for(const status of ["red","orange","green"]){
+   const value=colorNames[status]+" : "+count[status];
+   const bw=Math.max(78,width(value,9.5)+16);
+   rect(badgeX,y,bw,16,colors[status],null);text(value,badgeX+7,y+2.5,9.5,true,white);badgeX+=bw+6;
+  }
+  y+=23;
+  const cols=[220,69,inner-289];
+  let index=0;
+  const groups=checks.map((g,i)=>({name:g.name,rows:g.items.map((label,j)=>{
+   const v=r.checks[i+"-"+j]||{};
+   return {number:++index,label,status:v.status,comment:String(v.comment||"").trim()||"—",group:g.name};
+  })}));
+  function layout(profile){
+   const {size,leading,pad,minHeight}=profile;
+   for(const g of groups)for(const a of g.rows){
+    a.labelLines=wrap(a.label,cols[0]-12,size);
+    a.statusLines=wrap(colorNames[a.status]||"Non évalué",cols[1]-12,size);
+    a.commentLines=wrap(a.comment,cols[2]-12,size);
+   }
+   const height=a=>Math.max(minHeight,Math.max(a.labelLines.length,a.statusLines.length,a.commentLines.length)*leading+pad*2);
+   return {height,total:()=>19+groups.length*17+groups.flatMap(g=>g.rows).reduce((n,a)=>n+height(a),0)};
+  }
+  let profile={size:9.4,leading:11.5,pad:3.2,minHeight:19};
+  let measure=layout(profile);
+  const capacity=B-y-17; // Reserve space for the note below the table.
+  if(measure.total()>capacity){
+   profile={size:8.8,leading:10.5,pad:2.5,minHeight:16};
+   measure=layout(profile);
+  }
+  if(measure.total()>capacity){
+   // If unusually long comments do not fit, keep the COMPLETE checklist on
+   // page 1 and move only the overflowing comment text to a numbered annex.
+   const all=groups.flatMap(g=>g.rows);
+   const candidates=all.filter(a=>a.commentLines.length>1).sort((a,b)=>b.commentLines.length-a.commentLines.length);
+   for(const a of candidates){
+    if(measure.total()<=capacity)break;
+    a.commentLines=wrap("Voir annexe, point "+a.number,cols[2]-12,profile.size);
+    annex.push({number:a.number,title:a.group+" — "+a.label,body:a.comment});
    }
   }
-  page();heading("Informations générales");
-  paragraph("Tuteur",r.tutor);paragraph("Superviseur",r.supervisor);paragraph("Date",r.date.split("-").reverse().join("/"));
-  paragraph("Magasin",[r.store,r.city].filter(Boolean).join(" — "));
-  if(r.number)paragraph("N° d’inventaire",r.number);
-  y+=8;heading("Checklist opérationnelle");
-  const count={red:0,orange:0,green:0};
-  checks.forEach((g,i)=>g.items.forEach((_,j)=>{const s=r.checks[i+"-"+j]?.status;if(s in count)count[s]++;}));
-  paragraph("Bilan",count.red+" rouge(s) · "+count.orange+" orange(s) · "+count.green+" vert(s)");
-  const c1=[221,73,R-M-294];
-  checks.forEach((g,i)=>{
-   const repeat=()=>{text(g.name,M,y,12,true,navy);y+=19;header(["Point de contrôle","Statut","Commentaire"],c1);};
-   ensure(65);repeat();
-   g.items.forEach((item,j)=>{const v=r.checks[i+"-"+j]||{};row([item,colorNames[v.status]||"Non évalué",v.comment||"—"],c1,repeat,{fill:colors[v.status],bold:true});});
-   y+=12;
+  if(measure.total()>capacity)throw new Error("Les informations sont trop longues pour la page de checklist. Réduis les informations générales.");
+  header(["Point de contrôle","Statut","Commentaire"],cols);
+  for(const g of groups){
+   section(g.name);
+   for(const a of g.rows)row([a.labelLines,a.statusLines,a.commentLines],cols,profile.size,profile.leading,profile.pad,profile.minHeight,colors[a.status],a.number%2===0);
+  }
+  if(annex.length){text("Les commentaires signalés sont reproduits intégralement en annexe, après les signatures.",M,y+4,8.5,false,gray);}
+
+  // PAGE 2 : 8 grades, score, appreciation and both signatures.
+  begin("02  Notation et signatures");
+  const rc=[inner-94,94];let total=0;
+  header(["Compétence","Note / 5"],rc);
+  for(const g of ratings){
+   // use the category's original index without modifying its saved key.
+   const i=ratings.indexOf(g),sub=g.items.reduce((n,_,j)=>n+(r.ratings[i+"-"+j]||0),0);
+   total+=sub;section(g.name,sub+"/"+g.items.length*5);
+   g.items.forEach((label,j)=>row([wrap(label,rc[0]-12,10),[String(r.ratings[i+"-"+j]??"—")]],rc,10,12,4,21,null,j%2===1));
+  }
+  y+=12;
+  rect(M,y,inner,42,navy);
+  text("NOTE GLOBALE",M+10,y+5,9,true,white);
+  const score=total+"/40  |  "+(total/2).toLocaleString("fr-FR")+"/20  |  "+(total*2.5).toLocaleString("fr-FR")+" %";
+  text(score,M+10,y+18,16,true,white);
+  y+=54;
+  const gap=12,sw=(inner-gap)/2,signH=92;
+  const signers=[["tutor","Signature du tuteur"],["supervisor","Signature du superviseur"]].map(([key,label])=>({key,label,lines:wrap(r[key]||"—",sw-8,9)}));
+  const nameH=Math.max(...signers.map(s=>s.lines.length))*11;
+  const sigTop=B-(20+nameH+signH+8);
+  text("Appréciation générale du tuteur",M,y,12,true,navy);y+=18;
+  const general=String(r.general||"").trim()||"—";
+  let appraisal=wrap(general,inner-14,10);
+  const appAvail=sigTop-y-12, maxLines=Math.floor((appAvail-10)/12);
+  if(maxLines<1)throw new Error("Les informations générales sont trop longues pour la page de notation.");
+  if(appraisal.length>maxLines){
+   annex.push({number:null,title:"Appréciation générale du tuteur",body:general});
+   appraisal=["Voir appréciation complète en annexe."];
+  }
+  const appH=Math.max(31,appraisal.length*12+10);
+  rect(M,y,inner,appH,[.98,.985,.99],border);
+  block(appraisal,M+7,y+5,10,12);
+  y=sigTop;
+  signers.forEach((s,i)=>{
+   const x=M+i*(sw+gap);
+   text(s.label,x,y,10,true,navy);block(s.lines,x,y+14,9,11);
+   const top=y+18+nameH;
+   rect(x,top,sw,signH,white,border);
+   const aspect=2.3,drawW=Math.min(sw-16,(signH-14)*aspect),drawH=drawW/aspect;
+   const dx=x+(sw-drawW)/2,dy=top+(signH-drawH)/2;
+   for(const path of r.signatures[s.key]||[]){
+    if(path.length<2)continue;
+    const p=path.map(([a,b])=>[dx+a*drawW,H-dy-b*drawH].map(fmt).join(" "));
+    commands.push("q "+rgb(ink)+" RG 1.2 w 1 J 1 j "+p[0]+" m "+p.slice(1).map(v=>v+" l").join(" ")+" S Q");
+   }
   });
-  ensure(100);heading("Notation des compétences");
-  const c2=[R-M-70,70];let total=0;
-  ratings.forEach((g,i)=>{
-   const sub=g.items.reduce((n,_,j)=>n+(r.ratings[i+"-"+j]||0),0);total+=sub;
-   const repeat=()=>{text(g.name+"  ("+sub+"/"+g.items.length*5+")",M,y,12,true,navy);y+=19;header(["Compétence","Note / 5"],c2);};
-   ensure(65);repeat();g.items.forEach((item,j)=>row([item,String(r.ratings[i+"-"+j]??"—")],c2,repeat));y+=12;
-  });
-  ensure(57);rect(M,y,R-M,42,light,border);text("Note globale",M+10,y+5,10,true);text(total+"/40  |  "+(total/2).toLocaleString("fr-FR")+"/20  |  "+(total*2.5).toLocaleString("fr-FR")+" %",M+10,y+19,15,true,navy);y+=54;
-  heading("Appréciation générale du tuteur");
-  paragraph("Commentaire",r.general);
-  ensure(163);heading("Signatures");
-  const gap=12,sw=(R-M-gap)/2,h=99;
-  [["tutor","Tuteur"],["supervisor","Superviseur"]].forEach(([k,label],i)=>{
-   const x=M+i*(sw+gap);text(label,x,y,10,true);const name=wrap(r[k],sw,9);
-   name.slice(0,2).forEach((n,j)=>text(n,x,y+14+j*11,9));
-   const top=y+38;rect(x,top,sw,h,white,border);
-   // Keep the original signature pad's proportions.
-   const innerW=sw-16,innerH=h-16,aspect=2.3,drawW=Math.min(innerW,innerH*aspect),drawH=drawW/aspect,dx=x+(sw-drawW)/2,dy=top+(h-drawH)/2;
-   for(const path of r.signatures[k]||[]){if(path.length<2)continue;const p=path.map(([a,b])=>[dx+a*drawW,H-dy-b*drawH].map(fmt).join(" "));commands.push("q "+rgb(ink)+" RG 1.2 w 1 J 1 j "+p[0]+" m "+p.slice(1).map(v=>v+" l").join(" ")+" S Q");}
-  });y+=145;pages.push(commands);
+  // Any annex follows page 2, never between checklist and signatures.
+  if(annex.length){
+   annex.sort((a,b)=>(a.number??999)-(b.number??999));
+   begin("Annexe  |  Commentaires détaillés");
+   for(const a of annex){
+    const title=(a.number===null?"":"Point "+a.number+" — ")+a.title;
+    const titleLines=wrap(title,inner-12,11);
+    const headingH=titleLines.length*14+10;
+    if(y+headingH+18>B)begin("Annexe  |  Commentaires détaillés");
+    const drawTitle=(continued=false)=>{
+     const titleText=wrap(title+(continued?" (suite)":""),inner-12,11);
+     const h=titleText.length*14+10;
+     rect(M,y,inner,h,light,border);block(titleText,M+6,y+5,11,14,true,navy);y+=h+5;
+    };
+    drawTitle();
+    for(const l of wrap(a.body,inner-14,10)){
+     if(y+13>B){begin("Annexe  |  Commentaires détaillés");drawTitle(true);}
+     text(l,M+7,y,10);y+=13;
+    }
+    y+=12;
+   }
+  }
+  pages.push(commands);
   // PDF 1.4 serialization: all streams use ASCII; text uses WinAnsi hex strings.
   const objs=[null,"<< /Type /Catalog /Pages 2 0 R >>","", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>","<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"];
   const kids=[];

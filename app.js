@@ -2,7 +2,7 @@
 const CHECKS=[
  {name:"Départ agence",items:["Préparation QR CODE","Pré-remplissage du Flow Plan","Check du Matos DÉPART"]},
  {name:"Balisage",items:["Timing de balisage","Test de Base Article","Consignes aux ATL","15-10 min devant l’entrée"]},
- {name:"Inventaire",items:["PAD de démarrage (TCA)","Tour des compteurs","CTRL aléatoire avant le PAD de 2H","Relevé d’APH 1","Anticipation de replacement des compteurs","Tour des clients","PAD DE 2H","Relevé d’APH 2","CTRL aléatoire après le PAD de 2H","Protect Nine","Check escabeaux","Anticipation débalisage","Check Matos RETOUR"]},
+ {name:"Inventaire",items:["PAD de démarrage (TCA)","Tour des compteurs","CTRL aléatoire avant le PAD de 2H","Relevé d’APH 1","Anticipation de replacement des compteurs","Tour des clients","PAD DE 2H","Relevé d’APH 2","CTRL aléatoire après le PAD de 2H","Protect Five","Check escabeaux","Anticipation débalisage","Check Matos RETOUR"]},
  {name:"Retour agence",items:["Retour (ID CARD, FICHIERS)","Justification des compteurs","Check des commentaires"]}
 ];
 const RATINGS=[
@@ -72,14 +72,40 @@ function renderRatings(r){
  const update=()=>{const s=stats(r);$("#rated").textContent=s.graded+"/8";$("#score").textContent=s.graded===8?s.total+"/40":s.total+" / "+s.graded*5;$("#score-info").textContent=s.graded===8?(s.total/2).toLocaleString("fr-FR")+"/20 · "+(s.total*2.5).toLocaleString("fr-FR")+" %":"Sous-total provisoire (critères notés)";RATINGS.forEach((g,i)=>{const keys=g.items.map((_,j)=>key(i,j));const scored=keys.filter(k=>r.ratings[k]);$("#rating-"+i).textContent=scored.reduce((s,k)=>s+r.ratings[k],0)+"/"+g.items.length*5+" · "+scored.length+"/"+keys.length;});main.querySelectorAll("[data-rating]").forEach(row=>row.querySelectorAll("[data-score]").forEach(b=>{const yes=Number(b.dataset.score)===r.ratings[row.dataset.rating];b.classList.toggle("selected",yes);b.setAttribute("aria-pressed",String(yes));}));};
  main.querySelectorAll("[data-rating]").forEach(row=>row.querySelectorAll("[data-score]").forEach(b=>b.onclick=()=>{const id=row.dataset.rating,n=Number(b.dataset.score);if(r.ratings[id]===n)delete r.ratings[id];else r.ratings[id]=n;persist();update();}));update();$("#to-pdf").onclick=()=>go("pdf");
 }
+function deleteRecord(id){
+ const target=data.records.find(r=>r.id===id);
+ if(!target)return false;
+ if(storageBlocked){alert("Stockage indisponible. Aucun rapport n’a été supprimé.");return false;}
+ const name=target.supervisor||"Sans superviseur";
+ if(!confirm("Supprimer définitivement le rapport de "+name+" ("+formattedDate(target.date)+") ?\nCette action est irréversible."))return false;
+ const records=data.records.filter(r=>r.id!==id);
+ const next={...data,records,active:data.active===id?(records.slice().sort((a,b)=>b.updated-a.updated)[0]?.id||null):data.active};
+ // Commit to localStorage first. If saving fails, keep the old in-memory history.
+ try{DB.save(next);}
+ catch(e){
+  const save=$("#save");save.textContent="Non enregistré !";save.className="error";
+  alert("Impossible de supprimer le rapport. Tes données ont été conservées.");
+  return false;
+ }
+ data=next;
+ const save=$("#save");save.textContent="Rapport supprimé ✓";save.className="";
+ if(page==="history")render();
+ return true;
+}
 function renderHistory(){
- main.innerHTML='<h1>Historique</h1><button class="primary" id="new">Nouvelle évaluation</button><div class="card" style="margin-top:12px">'+(data.records.length?[...data.records].sort((a,b)=>b.updated-a.updated).map(r=>{const s=stats(r);return '<button class="history-item" data-record="'+escapeHTML(r.id)+'"><strong>'+escapeHTML(r.supervisor||"Sans superviseur")+'</strong><small>'+escapeHTML(formattedDate(r.date))+' · '+escapeHTML([r.store,r.city].filter(Boolean).join(" ")||"Inventaire")+'</small><small>'+s.complete+'/23 contrôles · '+s.graded+'/8 notes'+(r.id===data.active?" · En cours":"")+'</small></button>';}).join(""):'<p class="muted">Aucune évaluation enregistrée.</p>')+'</div>';
- $("#new").onclick=newRecord;main.querySelectorAll("[data-record]").forEach(b=>b.onclick=()=>{data.active=b.dataset.record;section=0;persist();go("home");});
+ const rows=[...data.records].sort((a,b)=>b.updated-a.updated).map(r=>{
+  const s=stats(r),id=escapeHTML(r.id),name=escapeHTML(r.supervisor||"Sans superviseur");
+  return '<div class="history-row"><button class="history-item" data-record="'+id+'"><strong>'+name+'</strong><small>'+escapeHTML(formattedDate(r.date))+' · '+escapeHTML([r.store,r.city].filter(Boolean).join(" ")||"Inventaire")+'</small><small>'+s.complete+'/23 contrôles · '+s.graded+'/8 notes'+(r.id===data.active?" · En cours":"")+'</small></button><button type="button" class="history-delete" data-delete="'+id+'" aria-label="Supprimer le rapport de '+name+'"><span aria-hidden="true">×</span><small>Supprimer</small></button></div>';
+ }).join("");
+ main.innerHTML='<h1>Historique</h1><button class="primary" id="new">Nouvelle évaluation</button><div class="card" style="margin-top:12px">'+(rows||'<p class="muted">Aucune évaluation enregistrée.</p>')+'</div>';
+ $("#new").onclick=newRecord;
+ main.querySelectorAll("[data-record]").forEach(b=>b.onclick=()=>{data.active=b.dataset.record;section=0;persist();go("home");});
+ main.querySelectorAll("[data-delete]").forEach(b=>b.onclick=()=>deleteRecord(b.dataset.delete));
 }
 function validSignature(paths){return Array.isArray(paths)&&paths.some(p=>Array.isArray(p)&&p.length>=2&&p.some((pt,i)=>i>0&&Math.hypot(pt[0]-p[0][0],pt[1]-p[0][1])>0.005));}
 function errors(r){const a=[];if(!r.tutor.trim())a.push("Nom du tuteur manquant.");if(!r.supervisor.trim())a.push("Nom du superviseur manquant.");if(!r.date)a.push("Date manquante.");const pending=allChecks().filter(x=>!doneCheck(r.checks[x.id]));if(pending.length)a.push(pending.length+" contrôle(s) à compléter : couleur ou commentaire obligatoire.");const s=stats(r);if(s.graded<8)a.push((8-s.graded)+" note(s) à renseigner.");if(!validSignature(r.signatures.tutor))a.push("Signature du tuteur manquante.");if(!validSignature(r.signatures.supervisor))a.push("Signature du superviseur manquante.");return a;}
 function renderPDF(r){
- main.innerHTML='<h1>Rapport PDF</h1><p class="muted">A4 portrait · Checklist et notation séparées</p><div class="card"><h2>Appréciation générale</h2><textarea id="general" maxlength="2000" rows="4" placeholder="Facultatif">'+escapeHTML(r.general)+'</textarea></div><div class="card"><h2>Signatures</h2>'+["tutor","supervisor"].map(k=>'<label for="sig-'+k+'">Signature '+(k==="tutor"?"du tuteur":"du superviseur")+'</label><canvas class="sign" id="sig-'+k+'" aria-label="Signature '+(k==="tutor"?"du tuteur":"du superviseur")+'"></canvas><button class="secondary" data-clear="'+k+'">Effacer la signature</button>').join("")+'</div><div id="errors"></div><button class="primary" id="export">Générer et partager le PDF</button>';
+ main.innerHTML='<h1>Rapport PDF</h1><p class="muted">A4 portrait · Checklist p. 1 · Notation et signatures p. 2</p><div class="card"><h2>Appréciation générale</h2><textarea id="general" maxlength="2000" rows="4" placeholder="Facultatif">'+escapeHTML(r.general)+'</textarea></div><div class="card"><h2>Signatures</h2>'+["tutor","supervisor"].map(k=>'<label for="sig-'+k+'">Signature '+(k==="tutor"?"du tuteur":"du superviseur")+'</label><canvas class="sign" id="sig-'+k+'" aria-label="Signature '+(k==="tutor"?"du tuteur":"du superviseur")+'"></canvas><button class="secondary" data-clear="'+k+'">Effacer la signature</button>').join("")+'</div><div id="errors"></div><button class="primary" id="export">Générer et partager le PDF</button>';
  $("#general").oninput=e=>{r.general=e.target.value;persist();};
  const update=()=>{const e=errors(r);$("#errors").innerHTML=e.length?'<div class="errorbox"><strong>À compléter avant le PDF</strong><ul>'+e.map(v=>"<li>"+escapeHTML(v)+"</li>").join("")+'</ul></div>':'<p class="muted">Rapport complet, prêt à exporter.</p>';$("#export").disabled=e.length>0;};
  const cleanups=["tutor","supervisor"].map(k=>bindSignature(r,k,update));signatureCleanup=()=>cleanups.forEach(fn=>fn());
